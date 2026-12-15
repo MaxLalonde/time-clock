@@ -304,7 +304,7 @@ export function driveWarning(state, now) {
   const d = state.settings.drive;
   if (!d.connected) return null;
   if (d.error) return `Drive backup problem: ${d.error}`;
-  if (!d.lastAt || now - new Date(d.lastAt) > 36 * 3600 * 1000) return "No Drive backup in the last 36 hours.";
+  if (!d.lastAt || now - new Date(d.lastAt) > 36 * 3600 * 1000) return "No Drive backup in the last 36 hours";
   return null;
 }
 

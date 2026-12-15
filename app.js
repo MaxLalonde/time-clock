@@ -1,9 +1,10 @@
 import { h, render, pinPad } from "./ui.js";
 import { store } from "./store.js";
 import {
-  checkAdminPin, checkPersonPin, setAdminPin, toggle, openPunch,
+  checkAdminPin, checkPersonPin, setAdminPin, toggle, openPunch, shouldBackup,
 } from "./core.js";
 import { showAdmin } from "./admin.js";
+import { backupToDrive } from "./drive.js";
 
 let state;
 const save = () => store.save(state);
@@ -106,10 +107,21 @@ function showCreateAdminPin(first) {
   }));
 }
 
+// Nightly Drive backup: checked every 30 minutes while the app is open. A failure never blocks punching.
+let driveBusy = false;
+async function driveTick() {
+  const d = state.settings.drive;
+  if (driveBusy || !d.connected || !shouldBackup(new Date(), d.lastAt)) return;
+  driveBusy = true;
+  try { await backupToDrive(state, { interactive: false }); await save(); } finally { driveBusy = false; }
+}
+
 async function start() {
   state = await store.load();
   store.requestPersistence();
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
   showClock();
+  driveTick();
+  setInterval(driveTick, 30 * 60 * 1000);
 }
 start();

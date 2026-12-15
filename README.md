@@ -32,6 +32,23 @@ To try it on a computer: `python -m http.server 8211` in this folder, then open 
 - Staff: tap name, PIN, done. The screen shows whether they went in or out.
 - Admin: **Punches** to add a missing punch, edit times or void one (a reason is required and the original times are kept). **Hours** for the period totals and the CSV. Anyone still clocked in is listed, because open punches are left out of the totals.
 
+## Nightly backup to Google Drive (optional)
+
+While the app is open and connected, it saves a backup to your Google Drive once a night after 11 pm, and catches up the next time it is open after a missed night. It keeps the newest 14 dated files in a "Time Clock backups" folder and only touches files it created. A failed sign-in never stops punching; the admin screens show a warning instead. Leave the tablet on with the app open overnight.
+
+One-time setup (about 10 minutes, on a computer):
+
+1. Go to https://console.cloud.google.com/ and create a project (any name).
+2. **APIs & Services, Library**: enable **Google Drive API**.
+3. **OAuth consent screen** (Google Auth platform): choose **External**, fill in the app name and your email. Add the `drive.file` scope. Add your own Google account as a test user, or publish the app (this scope needs no Google review).
+4. **Credentials, Create credentials, OAuth client ID**: type **Web application**. Under **Authorized JavaScript origins** add the address the app is served from, for example `https://maxlalonde.github.io` (no path, no trailing slash).
+5. Copy the **Client ID**. It is not a secret.
+6. On the tablet: Admin, Settings, **Google Drive backup**. Paste the client ID and tap **Connect**. Sign in and allow access.
+
+If it says "needs reconnect", tap **Reconnect** in Settings. Google's sign-in expires, so expect to do this now and then. While the app is in Google's "testing" mode that can be weekly; publishing it avoids that.
+
+The backup file holds names, hours and PIN hashes, and goes to your own Drive.
+
 ## Backup, restore and the things that can go wrong
 
 - **Backup** (Settings, Download backup) saves one file with everything. Do it at least weekly; the admin screen warns after 7 days. Move the file off the tablet.

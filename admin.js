@@ -1,8 +1,9 @@
 import { h, render, pinPad } from "./ui.js";
 import {
   addPerson, renamePerson, setActive, setPersonPin, setAdminPin, checkAdminPin, editPunch, addPunch,
-  periodFor, formatPeriod, hoursByPerson, toCsv, exportBackup, parseBackup,
+  periodFor, formatPeriod, hoursByPerson, toCsv, exportBackup, parseBackup, driveWarning,
 } from "./core.js";
+import { backupToDrive } from "./drive.js";
 
 const IDLE_MS = 2 * 60 * 1000;
 const LONG_OPEN_MS = 16 * 3600 * 1000;
@@ -48,10 +49,12 @@ export function showAdmin({ state, save, goClock }) {
 
   function backupBanner() {
     const last = state.settings.lastBackupAt;
-    if (last && Date.now() - Date.parse(last) < BACKUP_STALE_MS) return null;
-    return h("div", { class: "banner" }, last
-      ? `Last backup was ${fmt(last)}. Download a new one in Settings.`
-      : "No backup yet. Download one in Settings so the hours are safe.");
+    const drive = driveWarning(state, new Date());
+    const manual = last && Date.now() - Date.parse(last) < BACKUP_STALE_MS || state.settings.drive.connected ? null
+      : h("div", { class: "banner" }, last
+        ? `Last backup was ${fmt(last)}. Download a new one in Settings.`
+        : "No backup yet. Download one in Settings so the hours are safe.");
+    return [manual, drive ? h("div", { class: "banner" }, drive, ". Open Settings to reconnect.") : null];
   }
 
   function periodBar() {
@@ -201,6 +204,7 @@ export function showAdmin({ state, save, goClock }) {
         } }, "Save"))),
       h("div", { class: "panel" }, h("h2", {}, "Admin PIN"),
         h("button", { class: "btn", onclick: () => changeAdminPin() }, "Change admin PIN")),
+      h("div", { class: "panel" }, h("h2", {}, "Google Drive backup"), drivePanel()),
       h("div", { class: "panel" }, h("h2", {}, "Backup"),
         h("div", { class: "muted" }, st.lastBackupAt ? `Last backup: ${fmt(st.lastBackupAt)}` : "No backup yet."),
         h("p", { class: "muted" }, "The file holds names, hours and PIN hashes. Keep it private."),
@@ -223,6 +227,28 @@ export function showAdmin({ state, save, goClock }) {
           await save();
           draw();
         } }, "Restore"))];
+  }
+
+  function drivePanel() {
+    const d = state.settings.drive;
+    const err = h("div", { class: "msg" });
+    const client = h("input", { value: d.clientId, placeholder: "Google client ID", "aria-label": "Google client ID", style: "width:100%" });
+    const run = async (interactive) => {
+      d.clientId = client.value.trim();
+      err.className = "msg"; err.textContent = "Working...";
+      const ok = await backupToDrive(state, { interactive });
+      await save();
+      if (ok) draw(); else err.textContent = d.error;
+    };
+    return [
+      h("div", { class: "muted" }, d.connected
+        ? `Connected. Last backup to Drive: ${d.lastAt ? fmt(d.lastAt) : "none yet"}. Runs nightly after 11 pm while the app is open.`
+        : "Not connected. Backs up once a night after 11 pm while the app is open."),
+      h("label", {}, "Client ID"), client, err,
+      h("div", { class: "row", style: "margin-top:12px" },
+        h("button", { class: "btn primary", onclick: () => run(true) }, d.connected ? "Reconnect" : "Connect"),
+        d.connected ? h("button", { class: "btn", onclick: () => run(false) }, "Back up now") : null,
+        d.connected ? h("button", { class: "btn danger", onclick: async () => { d.connected = false; d.error = null; await save(); draw(); } }, "Disconnect") : null)];
   }
 
   function changeAdminPin(step = "old", old) {
