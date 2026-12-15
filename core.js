@@ -109,3 +109,75 @@ export function renamePerson(state, id, name) {
 export function setActive(state, id, active) {
   getPerson(state, id).active = !!active;
 }
+
+// ---------- Punches ----------
+
+export function openPunch(state, personId) {
+  return state.punches.find((p) => p.personId === personId && p.outAt === null && !p.voided);
+}
+
+export function toggle(state, personId, now) {
+  const person = getPerson(state, personId);
+  const open = openPunch(state, personId);
+  if (open) {
+    open.outAt = now.toISOString();
+    return { action: "out", punch: open };
+  }
+  if (!person.active) throw new Error("This person is inactive");
+  const punch = {
+    id: nextId(state), personId, inAt: now.toISOString(), outAt: null,
+    voided: false, source: "tablet", createdAt: now.toISOString(),
+  };
+  state.punches.push(punch);
+  return { action: "in", punch };
+}
+
+// Check a would-be punch against the rules; throws before anything is changed.
+function checkPunch(state, candidate, now, ignoreId) {
+  const inT = Date.parse(candidate.inAt);
+  if (Number.isNaN(inT)) throw new Error("In time is not a valid time");
+  if (candidate.outAt !== null) {
+    const outT = Date.parse(candidate.outAt);
+    if (Number.isNaN(outT)) throw new Error("Out time is not a valid time");
+    if (outT <= inT) throw new Error("Out time must be after in time");
+    if (outT > now.getTime()) throw new Error("Out time is in the future");
+  }
+  if (inT > now.getTime()) throw new Error("In time is in the future");
+  if (candidate.outAt === null && !candidate.voided &&
+      state.punches.some((p) => p.id !== ignoreId && p.personId === candidate.personId && p.outAt === null && !p.voided))
+    throw new Error("This person already has an open punch");
+}
+
+function needReason(reason) {
+  if (!String(reason || "").trim()) throw new Error("A reason is required");
+  return String(reason).trim();
+}
+
+export function editPunch(state, punchId, changes, reason, editedAt) {
+  const punch = state.punches.find((p) => p.id === punchId);
+  if (!punch) throw new Error("Unknown punch");
+  const why = needReason(reason);
+  const next = { ...punch, ...changes };
+  checkPunch(state, next, editedAt, punchId);
+  state.edits.push({
+    id: nextId(state), punchId, editedAt: editedAt.toISOString(),
+    oldIn: punch.inAt, oldOut: punch.outAt, oldVoided: punch.voided,
+    newIn: next.inAt, newOut: next.outAt, newVoided: next.voided, reason: why,
+  });
+  Object.assign(punch, { inAt: next.inAt, outAt: next.outAt, voided: next.voided });
+  return punch;
+}
+
+export function addPunch(state, personId, inAt, outAt, reason, now) {
+  getPerson(state, personId);
+  const why = needReason(reason);
+  const punch = { personId, inAt, outAt, voided: false, source: "admin", createdAt: now.toISOString() };
+  checkPunch(state, punch, now, null);
+  punch.id = nextId(state);
+  state.punches.push(punch);
+  state.edits.push({
+    id: nextId(state), punchId: punch.id, editedAt: now.toISOString(),
+    oldIn: null, oldOut: null, oldVoided: null, newIn: inAt, newOut: outAt, newVoided: false, reason: why,
+  });
+  return punch;
+}
