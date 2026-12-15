@@ -14,7 +14,7 @@ export function h(tag, attrs = {}, ...kids) {
 
 export function render(...nodes) {
   const app = document.getElementById("app");
-  app.replaceChildren(...nodes.flat());
+  app.replaceChildren(...nodes.flat(Infinity).filter((n) => n != null && n !== false));
   window.scrollTo(0, 0);
 }
 
