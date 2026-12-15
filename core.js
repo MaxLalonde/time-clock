@@ -5,6 +5,10 @@ const MAX_TRIES = 5;
 const LOCK_MS = 5 * 60 * 1000;
 const ITERATIONS = 100000;
 
+export function newDrive() {
+  return { clientId: "", connected: false, lastAt: null, error: null, folderId: null };
+}
+
 export function newState() {
   return {
     version: 1,
@@ -15,6 +19,7 @@ export function newState() {
     settings: {
       adminHash: null, adminSalt: null, adminFailed: 0, adminLockedUntil: null,
       periodStart: "2026-01-05", periodDays: 7, lastBackupAt: null,
+      drive: newDrive(),
     },
   };
 }
@@ -275,5 +280,39 @@ export function parseBackup(text) {
     if (!isStr(e.reason) || !e.reason.trim()) fail("an edit has no reason");
   }
   if (s.nextId <= Math.max(0, ...ids)) fail("nextId too small");
+  s.settings.drive = { ...newDrive(), ...(s.settings.drive || {}) };
   return structuredClone(s);
+}
+
+// ---------- Drive backup rules (the Google calls themselves live in drive.js) ----------
+
+const KEEP_DAYS = 14;
+const NAME_RE = /^timeclock-backup-\d{4}-\d{2}-\d{2}\.json$/;
+
+// The most recent local 23:00 at or before `now`.
+function lastCutoff(now) {
+  const c = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 0);
+  return c > now ? new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 23, 0) : c;
+}
+
+// One backup per night after 11pm, and a catch-up the next time the app is open after a missed night.
+export function shouldBackup(now, lastISO) {
+  return !lastISO || new Date(lastISO) < lastCutoff(now);
+}
+
+export function driveWarning(state, now) {
+  const d = state.settings.drive;
+  if (!d.connected) return null;
+  if (d.error) return `Drive backup problem: ${d.error}`;
+  if (!d.lastAt || now - new Date(d.lastAt) > 36 * 3600 * 1000) return "No Drive backup in the last 36 hours.";
+  return null;
+}
+
+export function backupName(date) {
+  return `timeclock-backup-${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}.json`;
+}
+
+// Files to delete so only the newest `keep` dated backups remain; other files are never touched.
+export function filesToPrune(files, keep = KEEP_DAYS) {
+  return files.filter((f) => NAME_RE.test(f.name)).sort((a, b) => b.name.localeCompare(a.name)).slice(keep);
 }
