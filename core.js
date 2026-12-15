@@ -181,3 +181,99 @@ export function addPunch(state, personId, inAt, outAt, reason, now) {
   });
   return punch;
 }
+
+// ---------- Hours, CSV, backup ----------
+
+const pad = (n) => String(n).padStart(2, "0");
+const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+// Local calendar arithmetic, not milliseconds, so a clock change never shifts midnight.
+export function periodFor(settings, date) {
+  const [y, m, d] = settings.periodStart.split("-").map(Number);
+  const days = settings.periodDays;
+  const dayNum = (x) => Math.round(Date.UTC(x.getFullYear(), x.getMonth(), x.getDate()) / 86400000);
+  const offset = Math.floor((dayNum(date) - Math.round(Date.UTC(y, m - 1, d) / 86400000)) / days);
+  return {
+    start: new Date(y, m - 1, d + offset * days),
+    end: new Date(y, m - 1, d + (offset + 1) * days),
+  };
+}
+
+export function formatPeriod(period) {
+  return { start: ymd(period.start), end: ymd(new Date(period.end.getFullYear(), period.end.getMonth(), period.end.getDate() - 1)) };
+}
+
+export function hoursByPerson(state, period) {
+  const lo = period.start.getTime(), hi = period.end.getTime();
+  const rows = [];
+  for (const person of state.people) {
+    const mine = state.punches.filter((p) => {
+      const t = Date.parse(p.inAt);
+      return p.personId === person.id && !p.voided && t >= lo && t < hi;
+    });
+    if (!mine.length && !person.active) continue;
+    const closed = mine.filter((p) => p.outAt !== null);
+    rows.push({
+      personId: person.id, name: person.name,
+      seconds: closed.reduce((sum, p) => sum + (Date.parse(p.outAt) - Date.parse(p.inAt)) / 1000, 0),
+      punches: closed.length,
+      open: mine.some((p) => p.outAt === null),
+    });
+  }
+  return rows.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function csvField(v) {
+  let s = String(v);
+  if (/^[=+\-@]/.test(s)) s = "'" + s;
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+export function toCsv(rows, period) {
+  const { start, end } = formatPeriod(period);
+  const lines = [["person", "period_start", "period_end", "total_hours", "punches"]];
+  for (const r of rows) lines.push([r.name, start, end, (r.seconds / 3600).toFixed(2), r.punches]);
+  return lines.map((l) => l.map(csvField).join(",")).join("\r\n") + "\r\n";
+}
+
+export function exportBackup(state) {
+  return JSON.stringify(state, null, 2);
+}
+
+const isStr = (v) => typeof v === "string";
+const isIso = (v) => isStr(v) && !Number.isNaN(Date.parse(v));
+const isIsoOrNull = (v) => v === null || isIso(v);
+
+export function parseBackup(text) {
+  let s;
+  try { s = JSON.parse(text); } catch { throw new Error("That file is not a Time Clock backup (not valid JSON)"); }
+  const fail = (why) => { throw new Error(`Not a valid Time Clock backup: ${why}`); };
+  if (!s || typeof s !== "object" || Array.isArray(s)) fail("wrong shape");
+  if (s.version !== 1) fail("unknown version");
+  for (const k of ["people", "punches", "edits"]) if (!Array.isArray(s[k])) fail(`${k} missing`);
+  if (!s.settings || typeof s.settings !== "object") fail("settings missing");
+  if (!Number.isInteger(s.nextId)) fail("nextId missing");
+  const st = s.settings;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(st.periodStart) || Number.isNaN(Date.parse(st.periodStart))) fail("period start");
+  if (!Number.isInteger(st.periodDays) || st.periodDays < 1 || st.periodDays > 31) fail("period length");
+  const ids = new Set();
+  const take = (id) => { if (!Number.isInteger(id) || ids.has(id)) fail("bad or repeated id"); ids.add(id); };
+  for (const p of s.people) {
+    take(p.id);
+    if (!isStr(p.name) || !p.name.trim() || typeof p.active !== "boolean") fail("a person is malformed");
+  }
+  const people = new Set(s.people.map((p) => p.id));
+  const punches = new Set();
+  for (const p of s.punches) {
+    take(p.id); punches.add(p.id);
+    if (!people.has(p.personId)) fail("a punch points at a missing person");
+    if (!isIso(p.inAt) || !isIsoOrNull(p.outAt) || typeof p.voided !== "boolean") fail("a punch is malformed");
+  }
+  for (const e of s.edits) {
+    take(e.id);
+    if (!punches.has(e.punchId)) fail("an edit points at a missing punch");
+    if (!isStr(e.reason) || !e.reason.trim()) fail("an edit has no reason");
+  }
+  if (s.nextId <= Math.max(0, ...ids)) fail("nextId too small");
+  return structuredClone(s);
+}
