@@ -1,3 +1,4 @@
 timeclock-backup*.json
 hours_*.csv
 node_modules/
+docs/
